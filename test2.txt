@@ -1,0 +1,18 @@
+
+    sx, sy, sxy = 640, 480, math.sqrt(640*480)
+        np_files = sorted([f for f in os.listdir(args.src) if f.endswith('.npy')])
+
+            saved_bytes = 0
+                for name in tqdm.tqdm(np_files, desc='Caching cov'):
+                        pt_path = os.path.join(args.dst, name[:-4] + '.pt')
+                                if not args.overwrite and os.path.exists(pt_path):
+                                            continue
+
+                                                    cov = np.load(os.path.join(args.src, name))          # [2,2,H,W] float32
+                                                            # -----  정규화 (학습 때와 동) -----------------
+                                                                    s_xx = np.sign(cov[0,0]) * np.log1p(np.abs(cov[0,0])) / sx
+                                                                            s_yy = np.sign(cov[1,1]) * np.log1p(np.abs(cov[1,1])) / sy
+                                                                                    s_xy = np.sign(cov[0,1]) * np.log1p(np.abs(cov[0,1])) / sxy
+                                                                                            tensor = torch.stack([torch.from_numpy(s_xx),
+                                                                                                                          torch.from_numpy(s_yy),
+                                                                                                                                                        torch.from_numpy(s_xy)], 0)    # [3,H,W]])

@@ -1,0 +1,115 @@
+import os
+import sys
+import numpy as np
+import torch
+import cv2
+from argparse import ArgumentParser
+from tqdm import tqdm
+
+from voronoi import Voronoi
+from ellipssian_computer import EllipssianComputer
+
+def deconvert_cov_4chan_norm_wh(cov_norm, scale_w, scale_h):
+    scale_wh = np.sqrt(scale_w * scale_h)
+        cov_recov = np.zeros_like(cov_norm)
+            cov_recov[0, 0] = cov_norm[0, 0] * (scale_w ** 2)
+                cov_recov[1, 1] = cov_norm[1, 1] * (scale_h ** 2)
+                    cov_recov[0, 1] = cov_norm[0, 1] * scale_wh
+                        cov_recov[1, 0] = cov_recov[0, 1]
+                            return cov_recov
+
+                            def deconvert_cov_3chan_raw(cov_3chan):
+                                h, w = cov_3chan.shape[1], cov_3chan.shape[2]
+                                    cov_full = np.zeros((2, 2, h, w), dtype=cov_3chan.dtype)
+                                        cov_full[0, 0] = cov_3chan[0]
+                                            cov_full[1, 1] = cov_3chan[1]
+                                                cov_full[0, 1] = cov_3chan[2]
+                                                    cov_full[1, 0] = cov_3chan[2]
+                                                        return cov_full
+
+                                                        def deconvert_cov_3chan_norm_log(cov_log, sx, sy, sxy):
+                                                            cov_recovered = np.zeros_like(cov_log)
+                                                                cov_recovered[0] = np.sign(cov_log[0]) * (np.expm1(np.abs(cov_log[0]) * sx))
+                                                                    cov_recovered[1] = np.sign(cov_log[1]) * (np.expm1(np.abs(cov_log[1]) * sy))
+                                                                        cov_recovered[2] = np.sign(cov_log[2]) * (np.expm1(np.abs(cov_log[2]) * sxy))
+                                                                            return cov_recovered
+
+
+                                                                            def sample_uniform_points(width, height, n_points=20):
+                                                                                """Uniformly sample points within image bounds"""
+                                                                                    xs = np.random.uniform(0, width, n_points)
+                                                                                        ys = np.random.uniform(0, height, n_points)
+                                                                                            return np.stack([xs, ys], axis=1)  # (20, 2) directly
+
+                                                                                            if __name__ == '__main__':
+                                                                                                parser = ArgumentParser(description="Covariance Re-Conversion Visualization")
+                                                                                                    parser.add_argument('--dataset_path', type=str, required=True, help="Path to converted covariance folder")
+
+                                                                                                        args = parser.parse_args(sys.argv[1:])
+
+                                                                                                            width = 640
+                                                                                                                height = 480
+                                                                                                                    scale_w = width
+                                                                                                                        scale_h = height
+                                                                                                                            scale_wh = np.sqrt(width * height)
+
+                                                                                                                                ellipssian_computer = EllipssianComputer(width=width, height=height)
+
+                                                                                                                                    mean_points = sample_uniform_points(width, height, n_points=20)
+                                                                                                                                        mean_map = torch.from_numpy(mean_points).float().cuda()  # (20, 2)
+
+                                                                                                                                            variants = ['cov_4chan_norm_wh', 'cov_3chan_raw', 'cov_3chan_norm_log']
+                                                                                                                                                deconvert_funcs = {
+                                                                                                                                                            'cov_4chan_norm_wh': lambda cov: deconvert_cov_4chan_norm_wh(cov, scale_w, scale_h),
+                                                                                                                                                                    'cov_3chan_raw': lambda cov: deconvert_cov_3chan_raw(cov),
+                                                                                                                                                                            'cov_3chan_norm_log': lambda cov: deconvert_cov_3chan_raw(deconvert_cov_3chan_norm_log(cov, scale_w, scale_h,
+                                                                                                                                                                                                                                                                           scale_wh))
+                                                                                                                                                }
+                                                                                                                                                    save_vis_path = os.path.join(args.dataset_path, "vis_variant")
+                                                                                                                                                        os.makedirs(save_vis_path, exist_ok=True)
+                                                                                                                                                            voronoi_path =  os.path.join(args.dataset_path, "voronoi")
+                                                                                                                                                            
+                                                                                                                                                                #  기준은 cov_raw 폴
+                                                                                                                                                                    cov_base_folder = os.path.join(args.dataset_path, 'cov_raw')
+                                                                                                                                                                        file_list = [f for f in os.listdir(cov_base_folder) if f.endswith('.npy')]
+                                                                                                                                                                            file_list.sort()
+                                                                                                                                                                            
+                                                                                                                                                                                #  variant별 save 폴더를 미리 만들어놓기
+                                                                                                                                                                                    save_folders = {}
+                                                                                                                                                                                        for variant in variants:
+                                                                                                                                                                                                save_folder = os.path.join(save_vis_path, variant)
+                                                                                                                                                                                                        os.makedirs(save_folder, exist_ok=True)
+                                                                                                                                                                                                                save_folders[variant] = save_folder
+                                                                                                                                                                                                                
+                                                                                                                                                                                                                    for fname in tqdm(file_list, desc="Processing files"):
+                                                                                                                                                                                                                            voronoi_name = "voronoi_" + fname.replace('cov_', '').replace('.npy', '.png')
+                                                                                                                                                                                                                                    img_path = os.path.join(voronoi_path, voronoi_name)
+                                                                                                                                                                                                                                    
+                                                                                                                                                                                                                                            if not os.path.exists(img_path):
+                                                                                                                                                                                                                                                        print(f" Image not found: {img_path}")
+                                                                                                                                                                                                                                                                    continue
+                                                                                                                                                                                                                                                                    
+                                                                                                                                                                                                                                                                            img = cv2.imread(img_path)
+                                                                                                                                                                                                                                                                            
+                                                                                                                                                                                                                                                                                    for variant in variants:
+                                                                                                                                                                                                                                                                                                cov_folder = os.path.join(args.dataset_path, variant)
+                                                                                                                                                                                                                                                                                                            cov_path = os.path.join(cov_folder, fname)
+                                                                                                                                                                                                                                                                                                            
+                                                                                                                                                                                                                                                                                                                        if not os.path.exists(cov_path):
+                                                                                                                                                                                                                                                                                                                                        print(f" Covariance file not found: {cov_path}")
+                                                                                                                                                                                                                                                                                                                                                        continue
+                                                                                                                                                                                                                                                                                                                                                        
+                                                                                                                                                                                                                                                                                                                                                                    cov = np.load(cov_path)
+                                                                                                                                                                                                                                                                                                                                                                                cov_recov = deconvert_funcs[variant](cov)
+                                                                                                                                                                                                                                                                                                                                                                                            cov_map_tensor = torch.from_numpy(cov_recov).float().cuda()
+                                                                                                                                                                                                                                                                                                                                                                                            
+                                                                                                                                                                                                                                                                                                                                                                                                        ellipssian_img = ellipssian_computer.draw_ellipssians_on_image(mean_map, cov_map_tensor, img)
+                                                                                                                                                                                                                                                                                                                                                                                                        
+                                                                                                                                                                                                                                                                                                                                                                                                                    save_name = os.path.join(save_folders[variant], fname.replace('.npy', '.png'))
+                                                                                                                                                                                                                                                                                                                                                                                                                                cv2.imwrite(save_name, ellipssian_img)
+                                                                                                                                                                                                                                                                                                                                                                                                                                
+                                                                                                                                                                                                                                                                                                                                                                                                                                
+                                                                                                                                                                                                                                                                                                                                                                                                                                
+                                                                                                                                                                                                                                                                                                                                                                                                                                    print(f"✅ All visualizations saved under {save_vis_path}")
+                                                                                                                                                                                                                                                                                                                                                                                                                                    ))
+                                                                                                                                                }
